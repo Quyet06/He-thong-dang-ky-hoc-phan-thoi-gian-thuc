@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.SignalR;
+using Registration.Api.GraphQL;
 using Registration.Api.Hubs;
 using Registration.Api.Models;
 using Registration.Api.Services;
@@ -8,6 +9,14 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSingleton<CourseRegistrationStore>();
 builder.Services.AddSingleton<CourseWatcherRegistry>();
 builder.Services.AddSignalR();
+builder.Services
+    .AddGraphQLServer()
+    .AddQueryType<RegistrationQuery>()
+    .AddTypeExtension<CourseGraphExtensions>()
+    .AddTypeExtension<RegistrationGraphExtensions>()
+    .AddDataLoader<RegistrationsByCourseDataLoader>()
+    .AddDataLoader<StudentByIdDataLoader>()
+    .AddDataLoader<CourseByIdDataLoader>();
 
 var app = builder.Build();
 
@@ -15,7 +24,8 @@ app.MapGet("/", () => Results.Ok(new
 {
     service = "Registration.Api",
     status = "running",
-    hub = "/hubs/courses"
+    hub = "/hubs/courses",
+    graphql = "/graphql"
 }));
 
 app.MapGet("/courses", (CourseRegistrationStore store) =>
@@ -123,6 +133,7 @@ app.MapGet("/students/{studentId}/registrations", (
 });
 
 app.MapHub<CourseCapacityHub>("/hubs/courses");
+app.MapGraphQL("/graphql");
 
 app.Run();
 

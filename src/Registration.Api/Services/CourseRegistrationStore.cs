@@ -39,11 +39,25 @@ public sealed class CourseRegistrationStore
         SeedInitialData();
     }
 
-    public IReadOnlyList<CourseDto> GetCourses()
+    public IReadOnlyList<CourseDto> GetCourses(bool? onlyOpen = null, bool? hasAvailableSeats = null)
     {
         lock (_syncLock)
         {
-            return _courses.Select(ToCourseDto).ToList();
+            IEnumerable<CourseEntity> query = _courses;
+
+            if (onlyOpen.HasValue)
+            {
+                query = query.Where(c => c.IsOpen == onlyOpen.Value);
+            }
+
+            if (hasAvailableSeats.HasValue)
+            {
+                query = hasAvailableSeats.Value
+                    ? query.Where(c => c.Capacity > c.EnrolledCount)
+                    : query.Where(c => c.Capacity <= c.EnrolledCount);
+            }
+
+            return query.Select(ToCourseDto).ToList();
         }
     }
 
@@ -167,7 +181,7 @@ public sealed class CourseRegistrationStore
         }
     }
 
-    public StoreResult<IReadOnlyList<RegistrationDto>> GetStudentRegistrations(string? studentId)
+    public StoreResult<IReadOnlyList<RegistrationDto>> GetStudentRegistrations(string? studentId, bool? activeOnly = null)
     {
         var normalizedStudentId = studentId?.Trim() ?? string.Empty;
         if (string.IsNullOrWhiteSpace(normalizedStudentId))
@@ -181,13 +195,94 @@ public sealed class CourseRegistrationStore
         lock (_syncLock)
         {
             var courseMap = _courses.ToDictionary(c => c.Id);
-            var list = _registrations
-                .Where(r => string.Equals(r.StudentId, normalizedStudentId, StringComparison.OrdinalIgnoreCase))
+            var query = _registrations
+                .Where(r => string.Equals(r.StudentId, normalizedStudentId, StringComparison.OrdinalIgnoreCase));
+
+            if (activeOnly == true)
+            {
+                query = query.Where(r => r.Status == StatusActive);
+            }
+            else if (activeOnly == false)
+            {
+                query = query.Where(r => r.Status != StatusActive);
+            }
+
+            var list = query
                 .OrderByDescending(r => r.RegisteredAt)
                 .Select(r => ToRegistrationDto(r, courseMap[r.CourseId]))
                 .ToList();
 
             return StoreResult<IReadOnlyList<RegistrationDto>>.Ok(list);
+        }
+    }
+
+    public IReadOnlyDictionary<int, IReadOnlyList<RegistrationDto>> GetRegistrationsByCourseIds(IReadOnlyList<int> courseIds)
+    {
+        var idSet = courseIds.ToHashSet();
+        lock (_syncLock)
+        {
+            var courseMap = _courses.ToDictionary(c => c.Id);
+            return _registrations
+                .Where(r => idSet.Contains(r.CourseId))
+                .OrderByDescending(r => r.RegisteredAt)
+                .GroupBy(r => r.CourseId)
+                .ToDictionary(
+                    g => g.Key,
+                    g => (IReadOnlyList<RegistrationDto>)g
+                        .Select(r => ToRegistrationDto(r, courseMap[r.CourseId]))
+                        .ToList());
+        }
+    }
+
+    public IReadOnlyDictionary<int, CourseDto> GetCoursesByIds(IReadOnlyList<int> courseIds)
+    {
+        var idSet = courseIds.ToHashSet();
+        lock (_syncLock)
+        {
+            return _courses
+                .Where(c => idSet.Contains(c.Id))
+                .ToDictionary(c => c.Id, ToCourseDto);
+        }
+    }
+
+    public IReadOnlyDictionary<string, StudentDto> GetStudentsByIds(IReadOnlyList<string> studentIds)
+    {
+        var idSet = new HashSet<string>(studentIds, StringComparer.OrdinalIgnoreCase);
+        lock (_syncLock)
+        {
+            var result = new Dictionary<string, StudentDto>(StringComparer.OrdinalIgnoreCase);
+            foreach (var studentId in idSet)
+            {
+                if (_students.TryGetValue(studentId, out var student))
+                {
+                    result[student.StudentId] = new StudentDto(student.StudentId, student.FullName);
+                }
+            }
+
+            return result;
+        }
+    }
+
+    public DashboardSummaryDto GetDashboardSummary()
+    {
+        lock (_syncLock)
+        {
+            var totalCourses = _courses.Count;
+            var openCourses = _courses.Count(c => c.IsOpen);
+            var fullCourses = _courses.Count(c => c.EnrolledCount >= c.Capacity);
+            var totalCapacity = _courses.Sum(c => c.Capacity);
+            var totalEnrolled = _courses.Sum(c => c.EnrolledCount);
+            var totalRemaining = _courses.Sum(c => Math.Max(0, c.Capacity - c.EnrolledCount));
+            var activeRegistrations = _registrations.Count(r => r.Status == StatusActive);
+
+            return new DashboardSummaryDto(
+                totalCourses,
+                openCourses,
+                fullCourses,
+                totalCapacity,
+                totalEnrolled,
+                totalRemaining,
+                activeRegistrations);
         }
     }
 

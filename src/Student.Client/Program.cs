@@ -1,5 +1,6 @@
-﻿using System.Net;
+using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Microsoft.AspNetCore.SignalR.Client;
 
 var apiBaseUrl = args.Length > 0 && !args[0].StartsWith("--", StringComparison.Ordinal)
@@ -134,6 +135,81 @@ static async Task RunDemoFlowAsync(
 
     var latestCourse1 = await http.GetFromJsonAsync<CourseDto>("/courses/1");
     Console.WriteLine($"\nKiem tra lai qua REST /courses/1: {latestCourse1?.Code} - con lai {latestCourse1?.RemainingSeats}/{latestCourse1?.Capacity} cho.");
+
+    await RunGraphqlDemoAsync(http, studentId);
+}
+
+static async Task RunGraphqlDemoAsync(HttpClient http, string studentId)
+{
+    Console.WriteLine("\n=== Demo GraphQL (/graphql) - Buoi 4 ===");
+
+    var compactQuery = """
+        query {
+          courses(hasAvailableSeats: true) {
+            id
+            code
+            remainingSeats
+          }
+        }
+        """;
+
+    var nestedDashboardQuery = """
+        query ($courseId: Int!, $studentId: String!) {
+          course(id: $courseId) {
+            code
+            name
+            capacity
+            remainingSeats
+            registrations(activeOnly: true) {
+              studentId
+              student {
+                fullName
+              }
+              status
+            }
+          }
+          studentRegistrations(studentId: $studentId) {
+            courseCode
+            status
+          }
+          dashboardSummary {
+            totalCourses
+            fullCourses
+            totalEnrolled
+            totalRemainingSeats
+            activeRegistrations
+          }
+        }
+        """;
+
+    var invalidQuery = """
+        query {
+          courses {
+            id
+            nonExistentField
+          }
+        }
+        """;
+
+    await SendGraphqlQueryAsync(
+        http,
+        "1) Truy van rut gon (chi lay lop con cho & it truong)",
+        compactQuery);
+
+    await SendGraphqlQueryAsync(
+        http,
+        "2) Truy van long (chi tiet lop + sinh vien da dang ky + tong hop dashboard)",
+        nestedDashboardQuery,
+        new Dictionary<string, object?>
+        {
+            ["courseId"] = 1,
+            ["studentId"] = studentId
+        });
+
+    await SendGraphqlQueryAsync(
+        http,
+        "3) Truy van loi (yeu cau truong khong ton tai trong schema)",
+        invalidQuery);
 }
 
 static async Task RunInteractiveLoopAsync(HttpClient http, HubConnection connection, string studentId)
@@ -148,6 +224,7 @@ static async Task RunInteractiveLoopAsync(HttpClient http, HubConnection connect
         Console.WriteLine("  3. Huy dang ky theo ma");
         Console.WriteLine("  4. Xem hoc phan da dang ky cua toi");
         Console.WriteLine("  5. Theo doi rieng mot lop qua SignalR");
+        Console.WriteLine("  6. Truy van linh hoat qua GraphQL (/graphql)");
         Console.WriteLine("  0. Thoat");
         Console.Write("Nhap lua chon: ");
 
@@ -211,6 +288,10 @@ static async Task RunInteractiveLoopAsync(HttpClient http, HubConnection connect
                 }
                 break;
 
+            case "6":
+                await RunGraphqlDemoAsync(http, studentId);
+                break;
+
             case "0":
                 return;
 
@@ -248,6 +329,31 @@ static async Task PrintStudentRegistrationsAsync(HttpClient http, string student
     {
         Console.WriteLine($"- {r.Id} | {r.CourseCode} ({r.CourseName}) | {r.Status}");
     }
+}
+
+static async Task SendGraphqlQueryAsync(
+    HttpClient http,
+    string title,
+    string query,
+    Dictionary<string, object?>? variables = null)
+{
+    Console.WriteLine($"\n{title}");
+    Console.WriteLine(new string('-', title.Length));
+
+    var response = await http.PostAsJsonAsync("/graphql", new GraphqlRequest(query, variables));
+    var body = await response.Content.ReadFromJsonAsync<GraphqlResponse>();
+
+    if (!response.IsSuccessStatusCode || body?.Errors is { Length: > 0 })
+    {
+        var messages = body?.Errors?.Select(e => e.Message) ?? [$"HTTP {(int)response.StatusCode}"];
+        Console.WriteLine($"Loi GraphQL ({(int)response.StatusCode}): {string.Join(" | ", messages)}");
+        return;
+    }
+
+    var formatted = JsonSerializer.Serialize(
+        body?.Data,
+        new JsonSerializerOptions { WriteIndented = true });
+    Console.WriteLine(formatted);
 }
 
 static async Task PrintApiErrorAsync(string action, HttpResponseMessage response)
@@ -292,5 +398,15 @@ record CourseCapacityUpdated(
     int RemainingSeats,
     string EventType,
     DateTimeOffset UpdatedAt);
+
+record GraphqlRequest(
+    string Query,
+    Dictionary<string, object?>? Variables = null);
+
+record GraphqlError(string Message);
+
+record GraphqlResponse(
+    JsonElement? Data,
+    GraphqlError[]? Errors);
 
 record ApiError(string Code, string Message);

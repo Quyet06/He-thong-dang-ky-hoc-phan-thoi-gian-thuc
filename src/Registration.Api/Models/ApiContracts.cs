@@ -47,6 +47,25 @@ public sealed record CourseCapacityUpdated(
     DateTimeOffset UpdatedAt);
 
 /// <summary>
+/// Public representation of a student record.
+/// </summary>
+public sealed record StudentDto(
+    string StudentId,
+    string FullName);
+
+/// <summary>
+/// Aggregate capacity summary for administrative or advisor dashboards.
+/// </summary>
+public sealed record DashboardSummaryDto(
+    int TotalCourses,
+    int OpenCourses,
+    int FullCourses,
+    int TotalCapacity,
+    int TotalEnrolled,
+    int TotalRemainingSeats,
+    int ActiveRegistrations);
+
+/// <summary>
 /// Standardized error contract returned for non-success HTTP responses.
 /// </summary>
 public sealed record ApiError(
