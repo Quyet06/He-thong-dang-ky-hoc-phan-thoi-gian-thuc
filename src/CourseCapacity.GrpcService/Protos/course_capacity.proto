@@ -1,0 +1,111 @@
+syntax = "proto3";
+
+option csharp_namespace = "CourseCapacity.Grpc";
+
+package coursecapacity;
+
+service CourseCapacityService {
+  rpc GetCourses (GetCoursesRequest) returns (GetCoursesReply);
+  rpc GetCourse (GetCourseRequest) returns (CourseReply);
+  rpc CheckAvailability (CheckAvailabilityRequest) returns (CheckAvailabilityReply);
+  rpc ReserveSeat (ReserveSeatRequest) returns (RegistrationReply);
+  rpc ReleaseSeat (ReleaseSeatRequest) returns (RegistrationReply);
+  rpc GetStudentRegistrations (GetStudentRegistrationsRequest) returns (GetRegistrationsReply);
+  rpc GetRegistrationsByCourseIds (GetRegistrationsByCourseIdsRequest) returns (GetRegistrationsReply);
+  rpc GetStudentsByIds (GetStudentsByIdsRequest) returns (GetStudentsReply);
+  rpc GetDashboardSummary (GetDashboardSummaryRequest) returns (DashboardSummaryReply);
+}
+
+message GetCoursesRequest {
+  optional bool only_open = 1;
+  optional bool has_available_seats = 2;
+}
+
+message GetCourseRequest {
+  int32 course_id = 1;
+}
+
+message CheckAvailabilityRequest {
+  string student_id = 1;
+  int32 course_id = 2;
+}
+
+message CheckAvailabilityReply {
+  bool can_register = 1;
+  string reason_code = 2;
+  string message = 3;
+  int32 remaining_seats = 4;
+}
+
+message ReserveSeatRequest {
+  string student_id = 1;
+  int32 course_id = 2;
+}
+
+message ReleaseSeatRequest {
+  string registration_id = 1;
+}
+
+message GetStudentRegistrationsRequest {
+  string student_id = 1;
+  optional bool active_only = 2;
+}
+
+message GetRegistrationsByCourseIdsRequest {
+  repeated int32 course_ids = 1;
+}
+
+message GetStudentsByIdsRequest {
+  repeated string student_ids = 1;
+}
+
+message GetDashboardSummaryRequest {}
+
+message CourseReply {
+  int32 id = 1;
+  string code = 2;
+  string name = 3;
+  int32 capacity = 4;
+  int32 enrolled_count = 5;
+  int32 remaining_seats = 6;
+  bool is_open = 7;
+}
+
+message GetCoursesReply {
+  repeated CourseReply courses = 1;
+}
+
+message RegistrationReply {
+  string id = 1;
+  string student_id = 2;
+  int32 course_id = 3;
+  string course_code = 4;
+  string course_name = 5;
+  string status = 6;
+  string registered_at = 7;
+  optional string cancelled_at = 8;
+  int32 remaining_seats = 9;
+}
+
+message GetRegistrationsReply {
+  repeated RegistrationReply registrations = 1;
+}
+
+message StudentReply {
+  string student_id = 1;
+  string full_name = 2;
+}
+
+message GetStudentsReply {
+  repeated StudentReply students = 1;
+}
+
+message DashboardSummaryReply {
+  int32 total_courses = 1;
+  int32 open_courses = 2;
+  int32 full_courses = 3;
+  int32 total_capacity = 4;
+  int32 total_enrolled = 5;
+  int32 total_remaining_seats = 6;
+  int32 active_registrations = 7;
+}

@@ -90,6 +90,11 @@ static async Task RunDemoFlowAsync(
     var course1 = await http.GetFromJsonAsync<CourseDto>("/courses/1");
     Console.WriteLine($"\nChi tiet lop 1 (REST): {course1?.Code} - con lai {course1?.RemainingSeats} cho");
 
+    var availability = await http.GetFromJsonAsync<CourseAvailabilityDto>(
+        $"/courses/1/availability?studentId={Uri.EscapeDataString(studentId)}");
+    Console.WriteLine(
+        $"Kiem tra kha dung lop 1 (REST -> gRPC CheckAvailability): CanRegister={availability?.CanRegister} | {availability?.ReasonCode} - {availability?.Message}");
+
     Console.WriteLine($"\n[1] Sinh vien {studentId} gui yeu cau dang ky lop 1...");
     var createResponse = await http.PostAsJsonAsync("/registrations", new CreateRegistrationRequest(studentId, 1));
     if (createResponse.StatusCode != HttpStatusCode.Created)
@@ -408,5 +413,11 @@ record GraphqlError(string Message);
 record GraphqlResponse(
     JsonElement? Data,
     GraphqlError[]? Errors);
+
+record CourseAvailabilityDto(
+    bool CanRegister,
+    string ReasonCode,
+    string Message,
+    int RemainingSeats);
 
 record ApiError(string Code, string Message);

@@ -1,3 +1,6 @@
+using CourseCapacity.Grpc;
+using Grpc.Core;
+using Grpc.Net.Client;
 using Microsoft.AspNetCore.SignalR;
 using Registration.Api.GraphQL;
 using Registration.Api.Hubs;
@@ -6,7 +9,12 @@ using Registration.Api.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Services.AddSingleton<CourseRegistrationStore>();
+var capacityGrpcUrl = builder.Configuration["Services:CourseCapacityGrpcUrl"] ?? "http://localhost:5101";
+
+builder.Services.AddSingleton(_ => GrpcChannel.ForAddress(capacityGrpcUrl));
+builder.Services.AddSingleton(sp =>
+    new CourseCapacityService.CourseCapacityServiceClient(sp.GetRequiredService<GrpcChannel>()));
+builder.Services.AddSingleton<CourseCapacityGateway>();
 builder.Services.AddSingleton<CourseWatcherRegistry>();
 builder.Services.AddSignalR();
 builder.Services
@@ -25,44 +33,80 @@ app.MapGet("/", () => Results.Ok(new
     service = "Registration.Api",
     status = "running",
     hub = "/hubs/courses",
-    graphql = "/graphql"
+    graphql = "/graphql",
+    capacityServiceUrl = capacityGrpcUrl
 }));
 
-app.MapGet("/courses", (CourseRegistrationStore store) =>
+app.MapGet("/courses", async (
+    CourseCapacityGateway gateway,
+    ILogger<Program> logger,
+    CancellationToken cancellationToken) =>
 {
-    return Results.Ok(store.GetCourses());
+    try
+    {
+        return Results.Ok(await gateway.GetCoursesAsync(cancellationToken: cancellationToken));
+    }
+    catch (RpcException ex)
+    {
+        return GrpcErrorMapper.ToHttpResult(ex, logger);
+    }
 });
 
-app.MapGet("/courses/{id:int}", (int id, CourseRegistrationStore store) =>
+app.MapGet("/courses/{id:int}", async (
+    int id,
+    CourseCapacityGateway gateway,
+    ILogger<Program> logger,
+    CancellationToken cancellationToken) =>
 {
-    var course = store.GetCourseById(id);
-    return course is null
-        ? Results.NotFound(new ApiError("COURSE_NOT_FOUND", $"Khong tim thay lop hoc phan co ma {id}."))
-        : Results.Ok(course);
+    try
+    {
+        var course = await gateway.GetCourseByIdAsync(id, cancellationToken);
+        return course is null
+            ? Results.NotFound(new ApiError("COURSE_NOT_FOUND", $"Khong tim thay lop hoc phan co ma {id}."))
+            : Results.Ok(course);
+    }
+    catch (RpcException ex)
+    {
+        return GrpcErrorMapper.ToHttpResult(ex, logger);
+    }
+});
+
+app.MapGet("/courses/{id:int}/availability", async (
+    int id,
+    string studentId,
+    CourseCapacityGateway gateway,
+    ILogger<Program> logger,
+    CancellationToken cancellationToken) =>
+{
+    try
+    {
+        var availability = await gateway.CheckAvailabilityAsync(studentId, id, cancellationToken);
+        return Results.Ok(availability);
+    }
+    catch (RpcException ex)
+    {
+        return GrpcErrorMapper.ToHttpResult(ex, logger);
+    }
 });
 
 app.MapPost("/registrations", async (
     CreateRegistrationRequest request,
-    CourseRegistrationStore store,
+    CourseCapacityGateway gateway,
     IHubContext<CourseCapacityHub> hubContext,
     CourseWatcherRegistry watcherRegistry,
     ILogger<Program> logger,
     CancellationToken cancellationToken) =>
 {
-    var result = store.CreateRegistration(request.StudentId, request.CourseId);
-    if (!result.IsSuccess)
+    RegistrationDto registration;
+    try
     {
-        logger.LogWarning(
-            "Dang ky that bai cho sinh vien {StudentId} vao lop {CourseId}: {ErrorCode} - {ErrorMessage}",
-            request.StudentId,
-            request.CourseId,
-            result.Error!.Code,
-            result.Error.Message);
-
-        return ToErrorResult(result.Error);
+        registration = await gateway.ReserveSeatAsync(request.StudentId, request.CourseId, cancellationToken);
+    }
+    catch (RpcException ex)
+    {
+        return GrpcErrorMapper.ToHttpResult(ex, logger);
     }
 
-    var registration = result.Value!;
     logger.LogInformation(
         "Dang ky thanh cong {RegistrationId}: sinh vien {StudentId} -> lop {CourseCode} (con lai {RemainingSeats} cho)",
         registration.Id,
@@ -71,7 +115,7 @@ app.MapPost("/registrations", async (
         registration.RemainingSeats);
 
     await PublishCapacityUpdateAsync(
-        store,
+        gateway,
         hubContext,
         watcherRegistry,
         logger,
@@ -84,25 +128,22 @@ app.MapPost("/registrations", async (
 
 app.MapDelete("/registrations/{id:guid}", async (
     Guid id,
-    CourseRegistrationStore store,
+    CourseCapacityGateway gateway,
     IHubContext<CourseCapacityHub> hubContext,
     CourseWatcherRegistry watcherRegistry,
     ILogger<Program> logger,
     CancellationToken cancellationToken) =>
 {
-    var result = store.CancelRegistration(id);
-    if (!result.IsSuccess)
+    RegistrationDto cancelled;
+    try
     {
-        logger.LogWarning(
-            "Huy dang ky that bai cho ma {RegistrationId}: {ErrorCode} - {ErrorMessage}",
-            id,
-            result.Error!.Code,
-            result.Error.Message);
-
-        return ToErrorResult(result.Error);
+        cancelled = await gateway.ReleaseSeatAsync(id, cancellationToken);
+    }
+    catch (RpcException ex)
+    {
+        return GrpcErrorMapper.ToHttpResult(ex, logger);
     }
 
-    var cancelled = result.Value!;
     logger.LogInformation(
         "Da huy dang ky {RegistrationId}: sinh vien {StudentId} <- lop {CourseCode} (con lai {RemainingSeats} cho)",
         cancelled.Id,
@@ -111,7 +152,7 @@ app.MapDelete("/registrations/{id:guid}", async (
         cancelled.RemainingSeats);
 
     await PublishCapacityUpdateAsync(
-        store,
+        gateway,
         hubContext,
         watcherRegistry,
         logger,
@@ -122,14 +163,21 @@ app.MapDelete("/registrations/{id:guid}", async (
     return Results.Ok(cancelled);
 });
 
-app.MapGet("/students/{studentId}/registrations", (
+app.MapGet("/students/{studentId}/registrations", async (
     string studentId,
-    CourseRegistrationStore store) =>
+    CourseCapacityGateway gateway,
+    ILogger<Program> logger,
+    CancellationToken cancellationToken) =>
 {
-    var result = store.GetStudentRegistrations(studentId);
-    return result.IsSuccess
-        ? Results.Ok(result.Value)
-        : ToErrorResult(result.Error!);
+    try
+    {
+        var items = await gateway.GetStudentRegistrationsAsync(studentId, cancellationToken: cancellationToken);
+        return Results.Ok(items);
+    }
+    catch (RpcException ex)
+    {
+        return GrpcErrorMapper.ToHttpResult(ex, logger);
+    }
 });
 
 app.MapHub<CourseCapacityHub>("/hubs/courses");
@@ -138,7 +186,7 @@ app.MapGraphQL("/graphql");
 app.Run();
 
 static async Task PublishCapacityUpdateAsync(
-    CourseRegistrationStore store,
+    CourseCapacityGateway gateway,
     IHubContext<CourseCapacityHub> hubContext,
     CourseWatcherRegistry watcherRegistry,
     ILogger logger,
@@ -146,7 +194,17 @@ static async Task PublishCapacityUpdateAsync(
     string eventType,
     CancellationToken cancellationToken)
 {
-    var course = store.GetCourseById(courseId);
+    CourseDto? course;
+    try
+    {
+        course = await gateway.GetCourseByIdAsync(courseId, cancellationToken);
+    }
+    catch (RpcException ex)
+    {
+        logger.LogWarning(ex, "Khong the doc lai thong tin lop {CourseId} de day SignalR", courseId);
+        return;
+    }
+
     if (course is null)
     {
         return;
@@ -177,16 +235,4 @@ static async Task PublishCapacityUpdateAsync(
         course.Code,
         course.RemainingSeats,
         course.Capacity);
-}
-
-static IResult ToErrorResult(StoreError error)
-{
-    var payload = new ApiError(error.Code, error.Message);
-    return error.Type switch
-    {
-        StoreErrorType.Validation => Results.BadRequest(payload),
-        StoreErrorType.NotFound => Results.NotFound(payload),
-        StoreErrorType.Conflict => Results.Conflict(payload),
-        _ => Results.BadRequest(payload)
-    };
 }

@@ -47,6 +47,15 @@ public sealed record CourseCapacityUpdated(
     DateTimeOffset UpdatedAt);
 
 /// <summary>
+/// Public representation of an availability check result for a student and course.
+/// </summary>
+public sealed record CourseAvailabilityDto(
+    bool CanRegister,
+    string ReasonCode,
+    string Message,
+    int RemainingSeats);
+
+/// <summary>
 /// Public representation of a student record.
 /// </summary>
 public sealed record StudentDto(

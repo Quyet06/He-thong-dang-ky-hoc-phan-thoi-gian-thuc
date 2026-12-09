@@ -1,44 +1,78 @@
+using Grpc.Core;
 using Registration.Api.Models;
 using Registration.Api.Services;
 
 namespace Registration.Api.GraphQL;
 
 /// <summary>
-/// GraphQL root Query type for flexible client-driven course and registration queries.
+/// GraphQL root Query type backed by CourseCapacity.GrpcService.
 /// </summary>
 public sealed class RegistrationQuery
 {
-    public IReadOnlyList<CourseDto> GetCourses(
-        CourseRegistrationStore store,
+    public async Task<IReadOnlyList<CourseDto>> GetCoursesAsync(
+        CourseCapacityGateway gateway,
+        ILogger<RegistrationQuery> logger,
         bool? onlyOpen = null,
-        bool? hasAvailableSeats = null) =>
-        store.GetCourses(onlyOpen, hasAvailableSeats);
-
-    public CourseDto? GetCourse(
-        CourseRegistrationStore store,
-        int id) =>
-        store.GetCourseById(id);
-
-    public IReadOnlyList<RegistrationDto> GetStudentRegistrations(
-        CourseRegistrationStore store,
-        string studentId,
-        bool? activeOnly = null)
+        bool? hasAvailableSeats = null,
+        CancellationToken cancellationToken = default)
     {
-        var result = store.GetStudentRegistrations(studentId, activeOnly);
-        if (!result.IsSuccess)
+        try
         {
-            throw new GraphQLException(
-                ErrorBuilder.New()
-                    .SetMessage(result.Error!.Message)
-                    .SetCode(result.Error.Code)
-                    .Build());
+            return await gateway.GetCoursesAsync(onlyOpen, hasAvailableSeats, cancellationToken);
         }
-
-        return result.Value!;
+        catch (RpcException ex)
+        {
+            throw GrpcErrorMapper.ToGraphQLException(ex, logger);
+        }
     }
 
-    public DashboardSummaryDto GetDashboardSummary(CourseRegistrationStore store) =>
-        store.GetDashboardSummary();
+    public async Task<CourseDto?> GetCourseAsync(
+        CourseCapacityGateway gateway,
+        ILogger<RegistrationQuery> logger,
+        int id,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await gateway.GetCourseByIdAsync(id, cancellationToken);
+        }
+        catch (RpcException ex)
+        {
+            throw GrpcErrorMapper.ToGraphQLException(ex, logger);
+        }
+    }
+
+    public async Task<IReadOnlyList<RegistrationDto>> GetStudentRegistrationsAsync(
+        CourseCapacityGateway gateway,
+        ILogger<RegistrationQuery> logger,
+        string studentId,
+        bool? activeOnly = null,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await gateway.GetStudentRegistrationsAsync(studentId, activeOnly, cancellationToken);
+        }
+        catch (RpcException ex)
+        {
+            throw GrpcErrorMapper.ToGraphQLException(ex, logger);
+        }
+    }
+
+    public async Task<DashboardSummaryDto> GetDashboardSummaryAsync(
+        CourseCapacityGateway gateway,
+        ILogger<RegistrationQuery> logger,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await gateway.GetDashboardSummaryAsync(cancellationToken);
+        }
+        catch (RpcException ex)
+        {
+            throw GrpcErrorMapper.ToGraphQLException(ex, logger);
+        }
+    }
 }
 
 [ExtendObjectType<CourseDto>]

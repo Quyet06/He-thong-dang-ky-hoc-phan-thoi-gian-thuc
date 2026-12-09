@@ -5,57 +5,51 @@ using Registration.Api.Services;
 namespace Registration.Api.GraphQL;
 
 /// <summary>
-/// Batches registration lookups across multiple courses to prevent N+1 queries.
+/// Batches registration lookups across multiple courses via gRPC to prevent N+1 calls.
 /// </summary>
 public sealed class RegistrationsByCourseDataLoader(
-    CourseRegistrationStore store,
+    CourseCapacityGateway gateway,
     IBatchScheduler batchScheduler,
     DataLoaderOptions options)
     : BatchDataLoader<int, IReadOnlyList<RegistrationDto>>(batchScheduler, options)
 {
-    protected override Task<IReadOnlyDictionary<int, IReadOnlyList<RegistrationDto>>> LoadBatchAsync(
+    protected override async Task<IReadOnlyDictionary<int, IReadOnlyList<RegistrationDto>>> LoadBatchAsync(
         IReadOnlyList<int> keys,
         CancellationToken cancellationToken)
     {
-        var grouped = store.GetRegistrationsByCourseIds(keys);
-        var result = keys.ToDictionary(
+        var grouped = await gateway.GetRegistrationsByCourseIdsAsync(keys, cancellationToken);
+        return keys.ToDictionary(
             id => id,
             id => grouped.TryGetValue(id, out var items) ? items : Array.Empty<RegistrationDto>());
-
-        return Task.FromResult<IReadOnlyDictionary<int, IReadOnlyList<RegistrationDto>>>(result);
     }
 }
 
 /// <summary>
-/// Batches student lookups for nested Registration.student selections.
+/// Batches student lookups via gRPC for nested Registration.student selections.
 /// </summary>
 public sealed class StudentByIdDataLoader(
-    CourseRegistrationStore store,
+    CourseCapacityGateway gateway,
     IBatchScheduler batchScheduler,
     DataLoaderOptions options)
     : BatchDataLoader<string, StudentDto>(batchScheduler, options)
 {
-    protected override Task<IReadOnlyDictionary<string, StudentDto>> LoadBatchAsync(
+    protected override async Task<IReadOnlyDictionary<string, StudentDto>> LoadBatchAsync(
         IReadOnlyList<string> keys,
-        CancellationToken cancellationToken)
-    {
-        return Task.FromResult(store.GetStudentsByIds(keys));
-    }
+        CancellationToken cancellationToken) =>
+        await gateway.GetStudentsByIdsAsync(keys, cancellationToken);
 }
 
 /// <summary>
-/// Batches course lookups for nested Registration.course selections.
+/// Batches course lookups via gRPC for nested Registration.course selections.
 /// </summary>
 public sealed class CourseByIdDataLoader(
-    CourseRegistrationStore store,
+    CourseCapacityGateway gateway,
     IBatchScheduler batchScheduler,
     DataLoaderOptions options)
     : BatchDataLoader<int, CourseDto>(batchScheduler, options)
 {
-    protected override Task<IReadOnlyDictionary<int, CourseDto>> LoadBatchAsync(
+    protected override async Task<IReadOnlyDictionary<int, CourseDto>> LoadBatchAsync(
         IReadOnlyList<int> keys,
-        CancellationToken cancellationToken)
-    {
-        return Task.FromResult(store.GetCoursesByIds(keys));
-    }
+        CancellationToken cancellationToken) =>
+        await gateway.GetCoursesByIdsAsync(keys, cancellationToken);
 }
