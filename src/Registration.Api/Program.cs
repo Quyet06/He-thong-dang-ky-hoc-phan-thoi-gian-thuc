@@ -89,6 +89,24 @@ app.MapGet("/courses/{id:int}/availability", async (
     }
 });
 
+app.MapGet("/courses/{id:int}/registrations", async (
+    int id,
+    bool? activeOnly,
+    CourseCapacityGateway gateway,
+    ILogger<Program> logger,
+    CancellationToken cancellationToken) =>
+{
+    try
+    {
+        var items = await gateway.StreamCourseRegistrationsAsync(id, activeOnly, cancellationToken);
+        return Results.Ok(items);
+    }
+    catch (RpcException ex)
+    {
+        return GrpcErrorMapper.ToHttpResult(ex, logger);
+    }
+});
+
 app.MapPost("/registrations", async (
     CreateRegistrationRequest request,
     CourseCapacityGateway gateway,

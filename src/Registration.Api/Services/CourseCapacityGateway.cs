@@ -159,6 +159,34 @@ public sealed class CourseCapacityGateway(
             .ToDictionary(g => g.Key, g => (IReadOnlyList<RegistrationDto>)g.ToList());
     }
 
+    public async Task<IReadOnlyList<RegistrationDto>> StreamCourseRegistrationsAsync(
+        int courseId,
+        bool? activeOnly = null,
+        CancellationToken cancellationToken = default)
+    {
+        var request = new StreamCourseRegistrationsRequest
+        {
+            CourseId = courseId
+        };
+        if (activeOnly.HasValue)
+        {
+            request.ActiveOnly = activeOnly.Value;
+        }
+
+        using var call = client.StreamCourseRegistrations(
+            request,
+            deadline: GetDeadline(),
+            cancellationToken: cancellationToken);
+
+        var results = new List<RegistrationDto>();
+        await foreach (var reply in call.ResponseStream.ReadAllAsync(cancellationToken))
+        {
+            results.Add(MapRegistration(reply));
+        }
+
+        return results;
+    }
+
     public async Task<IReadOnlyDictionary<int, CourseDto>> GetCoursesByIdsAsync(
         IReadOnlyList<int> courseIds,
         CancellationToken cancellationToken = default)

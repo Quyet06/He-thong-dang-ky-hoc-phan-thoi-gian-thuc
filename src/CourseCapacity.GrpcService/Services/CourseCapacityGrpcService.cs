@@ -164,6 +164,39 @@ public sealed class CourseCapacityGrpcService(
         return reply;
     }
 
+    public override async Task StreamCourseRegistrations(
+        StreamCourseRegistrationsRequest request,
+        IServerStreamWriter<RegistrationReply> responseStream,
+        ServerCallContext context)
+    {
+        var course = await repository.GetCourseAsync(request.CourseId, context.CancellationToken);
+        if (course is null)
+        {
+            throw CreateRpcException(new DomainError(
+                DomainErrorKind.NotFound,
+                "COURSE_NOT_FOUND",
+                $"Khong tim thay lop hoc phan co ma {request.CourseId}."));
+        }
+
+        var items = await repository.GetRegistrationsByCourseIdsAsync(
+            [request.CourseId],
+            context.CancellationToken);
+
+        IEnumerable<RegistrationRecord> filtered = items;
+        if (request.HasActiveOnly)
+        {
+            filtered = request.ActiveOnly
+                ? items.Where(r => r.Status == "Active")
+                : items.Where(r => r.Status != "Active");
+        }
+
+        foreach (var item in filtered)
+        {
+            context.CancellationToken.ThrowIfCancellationRequested();
+            await responseStream.WriteAsync(ToRegistrationReply(item), context.CancellationToken);
+        }
+    }
+
     public override async Task<GetStudentsReply> GetStudentsByIds(
         GetStudentsByIdsRequest request,
         ServerCallContext context)

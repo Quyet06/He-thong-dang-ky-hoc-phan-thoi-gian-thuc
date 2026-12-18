@@ -12,6 +12,7 @@ service CourseCapacityService {
   rpc ReleaseSeat (ReleaseSeatRequest) returns (RegistrationReply);
   rpc GetStudentRegistrations (GetStudentRegistrationsRequest) returns (GetRegistrationsReply);
   rpc GetRegistrationsByCourseIds (GetRegistrationsByCourseIdsRequest) returns (GetRegistrationsReply);
+  rpc StreamCourseRegistrations (StreamCourseRegistrationsRequest) returns (stream RegistrationReply);
   rpc GetStudentsByIds (GetStudentsByIdsRequest) returns (GetStudentsReply);
   rpc GetDashboardSummary (GetDashboardSummaryRequest) returns (DashboardSummaryReply);
 }
@@ -53,6 +54,11 @@ message GetStudentRegistrationsRequest {
 
 message GetRegistrationsByCourseIdsRequest {
   repeated int32 course_ids = 1;
+}
+
+message StreamCourseRegistrationsRequest {
+  int32 course_id = 1;
+  optional bool active_only = 2;
 }
 
 message GetStudentsByIdsRequest {
