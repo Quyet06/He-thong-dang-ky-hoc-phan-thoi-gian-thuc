@@ -21,6 +21,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\CourseCapacity.GrpcService\CourseCapacity.GrpcService.csproj" />
     <ProjectReference Include="..\..\src\Registration.Api\Registration.Api.csproj" />
+    <ProjectReference Include="..\..\src\Audit.Worker\Audit.Worker.csproj" />
   </ItemGroup>
 
 </Project>
