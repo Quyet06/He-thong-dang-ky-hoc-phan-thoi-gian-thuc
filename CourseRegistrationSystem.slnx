@@ -4,4 +4,7 @@
     <Project Path="src/Registration.Api/Registration.Api.csproj" />
     <Project Path="src/Student.Client/Student.Client.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/CourseRegistration.Tests/CourseRegistration.Tests.csproj" />
+  </Folder>
 </Solution>

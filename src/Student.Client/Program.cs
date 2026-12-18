@@ -122,6 +122,13 @@ static async Task RunDemoFlowAsync(
 
     await PrintStudentRegistrationsAsync(http, studentId);
 
+    var streamedCourseRegs = await http.GetFromJsonAsync<List<RegistrationDto>>("/courses/1/registrations?activeOnly=true");
+    Console.WriteLine($"\n=== Danh sach dang ky active cua lop 1 (REST -> gRPC Server Streaming) ===");
+    foreach (var r in streamedCourseRegs ?? [])
+    {
+        Console.WriteLine($"- {r.StudentId} | {r.Status} | {r.RegisteredAt:HH:mm:ss}");
+    }
+
     if (created is not null)
     {
         Console.WriteLine($"\n[5] Huy dang ky {created.Id}...");
