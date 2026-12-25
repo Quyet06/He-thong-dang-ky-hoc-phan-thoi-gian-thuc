@@ -25,6 +25,9 @@ public sealed class AuditConsumerWorker(
         NetworkRecoveryInterval = TimeSpan.FromSeconds(10)
     };
 
+    private readonly string _bindingPattern =
+        configuration["RabbitMq:BindingPattern"] ?? RoutingKeys.AllRegistrationEvents;
+
     private IConnection? _connection;
     private IChannel? _channel;
 
@@ -37,11 +40,26 @@ public sealed class AuditConsumerWorker(
                 _connection = await _factory.CreateConnectionAsync(stoppingToken);
                 _channel = await _connection.CreateChannelAsync(cancellationToken: stoppingToken);
 
+                await _channel.ExchangeDeclareAsync(
+                    exchange: MessagingNames.RegistrationEventsExchange,
+                    type: ExchangeType.Topic,
+                    durable: true,
+                    autoDelete: false,
+                    arguments: null,
+                    cancellationToken: stoppingToken);
+
                 await _channel.QueueDeclareAsync(
                     queue: MessagingNames.AuditQueue,
                     durable: true,
                     exclusive: false,
                     autoDelete: false,
+                    arguments: null,
+                    cancellationToken: stoppingToken);
+
+                await _channel.QueueBindAsync(
+                    queue: MessagingNames.AuditQueue,
+                    exchange: MessagingNames.RegistrationEventsExchange,
+                    routingKey: _bindingPattern,
                     arguments: null,
                     cancellationToken: stoppingToken);
 
@@ -62,7 +80,9 @@ public sealed class AuditConsumerWorker(
                     cancellationToken: stoppingToken);
 
                 logger.LogInformation(
-                    "Audit.Worker dang lang nghe hang doi {Queue} tai {Host}:{Port}",
+                    "Audit.Worker dang lang nghe exchange={Exchange}, pattern={Pattern}, queue={Queue} tai {Host}:{Port}",
+                    MessagingNames.RegistrationEventsExchange,
+                    _bindingPattern,
                     MessagingNames.AuditQueue,
                     _factory.HostName,
                     _factory.Port);
@@ -126,9 +146,15 @@ public sealed class AuditConsumerWorker(
 
             if (inserted)
             {
+                var version = string.IsNullOrWhiteSpace(message.Version)
+                    ? RegistrationEventVersions.V1
+                    : message.Version;
+
                 logger.LogInformation(
-                    "Da luu lich su audit: [{EventType}] EventId={EventId} | SinhVien={StudentId} | Lop={CourseCode} | ConLai={RemainingSeats}",
+                    "Da luu lich su audit: [{EventType}] v{Version} (key={RoutingKey}) EventId={EventId} | SinhVien={StudentId} | Lop={CourseCode} | ConLai={RemainingSeats}",
                     message.EventType,
+                    version,
+                    eventArgs.RoutingKey,
                     message.EventId,
                     message.StudentId,
                     message.CourseCode,

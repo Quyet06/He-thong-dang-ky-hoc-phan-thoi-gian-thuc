@@ -13,7 +13,8 @@ public sealed record AuditLogEntry(
     string CourseName,
     int RemainingSeats,
     DateTimeOffset OccurredAt,
-    DateTimeOffset RecordedAt);
+    DateTimeOffset RecordedAt,
+    string Version = RegistrationEventVersions.V1);
 
 /// <summary>
 /// SQLite repository persisting registration audit logs idempotently by EventId.
@@ -37,6 +38,10 @@ public sealed class AuditRepository
         await using var connection = new SqliteConnection(_connectionString);
         await connection.OpenAsync(cancellationToken);
 
+        var version = string.IsNullOrWhiteSpace(message.Version)
+            ? RegistrationEventVersions.V1
+            : message.Version;
+
         await using var command = connection.CreateCommand();
         command.CommandText = """
             INSERT OR IGNORE INTO AuditLogs (
@@ -49,7 +54,8 @@ public sealed class AuditRepository
                 CourseName,
                 RemainingSeats,
                 OccurredAt,
-                RecordedAt
+                RecordedAt,
+                Version
             ) VALUES (
                 @EventId,
                 @EventType,
@@ -60,7 +66,8 @@ public sealed class AuditRepository
                 @CourseName,
                 @RemainingSeats,
                 @OccurredAt,
-                @RecordedAt
+                @RecordedAt,
+                @Version
             );
             """;
         command.Parameters.AddWithValue("@EventId", message.EventId.ToString());
@@ -73,6 +80,7 @@ public sealed class AuditRepository
         command.Parameters.AddWithValue("@RemainingSeats", message.RemainingSeats);
         command.Parameters.AddWithValue("@OccurredAt", message.OccurredAt.ToString("O"));
         command.Parameters.AddWithValue("@RecordedAt", DateTimeOffset.UtcNow.ToString("O"));
+        command.Parameters.AddWithValue("@Version", version);
 
         var affectedRows = await command.ExecuteNonQueryAsync(cancellationToken);
         return affectedRows > 0;
@@ -88,7 +96,7 @@ public sealed class AuditRepository
         await using var command = connection.CreateCommand();
         command.CommandText = """
             SELECT EventId, EventType, RegistrationId, StudentId, CourseId,
-                   CourseCode, CourseName, RemainingSeats, OccurredAt, RecordedAt
+                   CourseCode, CourseName, RemainingSeats, OccurredAt, RecordedAt, Version
             FROM AuditLogs
             ORDER BY RecordedAt DESC
             LIMIT @Limit;
@@ -109,7 +117,8 @@ public sealed class AuditRepository
                 reader.GetString(6),
                 reader.GetInt32(7),
                 DateTimeOffset.Parse(reader.GetString(8)),
-                DateTimeOffset.Parse(reader.GetString(9))));
+                DateTimeOffset.Parse(reader.GetString(9)),
+                reader.GetString(10)));
         }
 
         return items;
@@ -136,10 +145,31 @@ public sealed class AuditRepository
                 CourseName TEXT NOT NULL,
                 RemainingSeats INTEGER NOT NULL,
                 OccurredAt TEXT NOT NULL,
-                RecordedAt TEXT NOT NULL
+                RecordedAt TEXT NOT NULL,
+                Version TEXT NOT NULL DEFAULT '1.0'
             );
             """;
         command.ExecuteNonQuery();
+        EnsureVersionColumnExists(connection);
         _logger.LogInformation("Audit SQLite database da san sang.");
+    }
+
+    private static void EnsureVersionColumnExists(SqliteConnection connection)
+    {
+        using var checkCommand = connection.CreateCommand();
+        checkCommand.CommandText = "PRAGMA table_info(AuditLogs);";
+        using var reader = checkCommand.ExecuteReader();
+        while (reader.Read())
+        {
+            if (string.Equals(reader.GetString(1), "Version", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+        }
+
+        reader.Close();
+        using var alterCommand = connection.CreateCommand();
+        alterCommand.CommandText = "ALTER TABLE AuditLogs ADD COLUMN Version TEXT NOT NULL DEFAULT '1.0';";
+        alterCommand.ExecuteNonQuery();
     }
 }
