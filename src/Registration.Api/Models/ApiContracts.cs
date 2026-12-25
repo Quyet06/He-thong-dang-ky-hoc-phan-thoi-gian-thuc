@@ -34,19 +34,6 @@ public sealed record RegistrationDto(
     int RemainingSeats);
 
 /// <summary>
-/// Real-time notification payload pushed to SignalR subscribers when course capacity changes.
-/// </summary>
-public sealed record CourseCapacityUpdated(
-    int CourseId,
-    string CourseCode,
-    string CourseName,
-    int Capacity,
-    int EnrolledCount,
-    int RemainingSeats,
-    string EventType,
-    DateTimeOffset UpdatedAt);
-
-/// <summary>
 /// Public representation of an availability check result for a student and course.
 /// </summary>
 public sealed record CourseAvailabilityDto(

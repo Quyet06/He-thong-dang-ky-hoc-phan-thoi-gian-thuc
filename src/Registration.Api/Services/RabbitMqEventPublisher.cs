@@ -6,11 +6,11 @@ using Registration.Contracts;
 namespace Registration.Api.Services;
 
 /// <summary>
-/// Publishes registration lifecycle messages to a durable RabbitMQ queue using a shared long-lived connection.
+/// Publishes registration lifecycle events to the RabbitMQ topic exchange using a shared long-lived connection.
 /// </summary>
-public sealed class RabbitMqQueuePublisher(
+public sealed class RabbitMqEventPublisher(
     IConfiguration configuration,
-    ILogger<RabbitMqQueuePublisher> logger) : IAsyncDisposable
+    ILogger<RabbitMqEventPublisher> logger) : IAsyncDisposable
 {
     private readonly ConnectionFactory _factory = new()
     {
@@ -25,19 +25,21 @@ public sealed class RabbitMqQueuePublisher(
     private readonly SemaphoreSlim _connectionLock = new(1, 1);
     private IConnection? _connection;
 
-    public async Task<bool> PublishAuditEventAsync(
+    public async Task<bool> PublishAsync(
         RegistrationEventMessage message,
         CancellationToken cancellationToken)
     {
+        var routingKey = RegistrationEventRouting.GetRoutingKey(message.EventType);
+
         try
         {
             var connection = await GetOrCreateConnectionAsync(cancellationToken);
             await using var channel = await connection.CreateChannelAsync(cancellationToken: cancellationToken);
 
-            await channel.QueueDeclareAsync(
-                queue: MessagingNames.AuditQueue,
+            await channel.ExchangeDeclareAsync(
+                exchange: MessagingNames.RegistrationEventsExchange,
+                type: ExchangeType.Topic,
                 durable: true,
-                exclusive: false,
                 autoDelete: false,
                 arguments: null,
                 cancellationToken: cancellationToken);
@@ -47,22 +49,26 @@ public sealed class RabbitMqQueuePublisher(
             {
                 ContentType = "application/json",
                 MessageId = message.EventId.ToString(),
+                Type = message.EventType,
+                AppId = "Registration.Api",
                 Persistent = true
             };
 
             await channel.BasicPublishAsync(
-                exchange: string.Empty,
-                routingKey: MessagingNames.AuditQueue,
+                exchange: MessagingNames.RegistrationEventsExchange,
+                routingKey: routingKey,
                 mandatory: false,
                 basicProperties: properties,
                 body: body,
                 cancellationToken: cancellationToken);
 
             logger.LogInformation(
-                "RabbitMQ da gui su kien {EventType} ({EventId}) vao hang doi {Queue} cho dang ky {RegistrationId}",
+                "RabbitMQ da phat su kien {EventType} v{Version} ({EventId}) len exchange {Exchange} voi routing key {RoutingKey} cho dang ky {RegistrationId}",
                 message.EventType,
+                message.Version,
                 message.EventId,
-                MessagingNames.AuditQueue,
+                MessagingNames.RegistrationEventsExchange,
+                routingKey,
                 message.RegistrationId);
 
             return true;
@@ -71,8 +77,9 @@ public sealed class RabbitMqQueuePublisher(
         {
             logger.LogWarning(
                 ex,
-                "Khong the gui su kien {EventType} cho dang ky {RegistrationId} toi RabbitMQ ({Host}:{Port}).",
+                "Khong the phat su kien {EventType} ({RoutingKey}) cho dang ky {RegistrationId} toi RabbitMQ ({Host}:{Port}).",
                 message.EventType,
+                routingKey,
                 message.RegistrationId,
                 _factory.HostName,
                 _factory.Port);

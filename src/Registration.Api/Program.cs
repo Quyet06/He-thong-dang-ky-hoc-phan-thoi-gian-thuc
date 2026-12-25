@@ -1,9 +1,7 @@
 using CourseCapacity.Grpc;
 using Grpc.Core;
 using Grpc.Net.Client;
-using Microsoft.AspNetCore.SignalR;
 using Registration.Api.GraphQL;
-using Registration.Api.Hubs;
 using Registration.Api.Models;
 using Registration.Api.Services;
 using Registration.Contracts;
@@ -16,9 +14,7 @@ builder.Services.AddSingleton(_ => GrpcChannel.ForAddress(capacityGrpcUrl));
 builder.Services.AddSingleton(sp =>
     new CourseCapacityService.CourseCapacityServiceClient(sp.GetRequiredService<GrpcChannel>()));
 builder.Services.AddSingleton<CourseCapacityGateway>();
-builder.Services.AddSingleton<RabbitMqQueuePublisher>();
-builder.Services.AddSingleton<CourseWatcherRegistry>();
-builder.Services.AddSignalR();
+builder.Services.AddSingleton<RabbitMqEventPublisher>();
 builder.Services
     .AddGraphQLServer()
     .AddQueryType<RegistrationQuery>()
@@ -34,9 +30,9 @@ app.MapGet("/", () => Results.Ok(new
 {
     service = "Registration.Api",
     status = "running",
-    hub = "/hubs/courses",
     graphql = "/graphql",
-    capacityServiceUrl = capacityGrpcUrl
+    capacityServiceUrl = capacityGrpcUrl,
+    eventsExchange = MessagingNames.RegistrationEventsExchange
 }));
 
 app.MapGet("/courses", async (
@@ -112,9 +108,7 @@ app.MapGet("/courses/{id:int}/registrations", async (
 app.MapPost("/registrations", async (
     CreateRegistrationRequest request,
     CourseCapacityGateway gateway,
-    RabbitMqQueuePublisher queuePublisher,
-    IHubContext<CourseCapacityHub> hubContext,
-    CourseWatcherRegistry watcherRegistry,
+    RabbitMqEventPublisher eventPublisher,
     ILogger<Program> logger,
     CancellationToken cancellationToken) =>
 {
@@ -135,11 +129,9 @@ app.MapPost("/registrations", async (
         registration.CourseCode,
         registration.RemainingSeats);
 
-    await DispatchRegistrationChangedAsync(
+    await PublishRegistrationEventAsync(
         gateway,
-        queuePublisher,
-        hubContext,
-        watcherRegistry,
+        eventPublisher,
         logger,
         registration,
         RegistrationEventTypes.Created,
@@ -151,9 +143,7 @@ app.MapPost("/registrations", async (
 app.MapDelete("/registrations/{id:guid}", async (
     Guid id,
     CourseCapacityGateway gateway,
-    RabbitMqQueuePublisher queuePublisher,
-    IHubContext<CourseCapacityHub> hubContext,
-    CourseWatcherRegistry watcherRegistry,
+    RabbitMqEventPublisher eventPublisher,
     ILogger<Program> logger,
     CancellationToken cancellationToken) =>
 {
@@ -174,11 +164,9 @@ app.MapDelete("/registrations/{id:guid}", async (
         cancelled.CourseCode,
         cancelled.RemainingSeats);
 
-    await DispatchRegistrationChangedAsync(
+    await PublishRegistrationEventAsync(
         gateway,
-        queuePublisher,
-        hubContext,
-        watcherRegistry,
+        eventPublisher,
         logger,
         cancelled,
         RegistrationEventTypes.Cancelled,
@@ -204,16 +192,13 @@ app.MapGet("/students/{studentId}/registrations", async (
     }
 });
 
-app.MapHub<CourseCapacityHub>("/hubs/courses");
 app.MapGraphQL("/graphql");
 
 app.Run();
 
-static async Task DispatchRegistrationChangedAsync(
+static async Task PublishRegistrationEventAsync(
     CourseCapacityGateway gateway,
-    RabbitMqQueuePublisher queuePublisher,
-    IHubContext<CourseCapacityHub> hubContext,
-    CourseWatcherRegistry watcherRegistry,
+    RabbitMqEventPublisher eventPublisher,
     ILogger logger,
     RegistrationDto registration,
     string eventType,
@@ -232,9 +217,8 @@ static async Task DispatchRegistrationChangedAsync(
     var capacity = course?.Capacity ?? registration.RemainingSeats;
     var enrolledCount = course?.EnrolledCount ?? 0;
     var remainingSeats = course?.RemainingSeats ?? registration.RemainingSeats;
-    var now = DateTimeOffset.UtcNow;
 
-    var auditMessage = new RegistrationEventMessage(
+    var registrationEvent = new RegistrationEventMessage(
         EventId: Guid.NewGuid(),
         EventType: eventType,
         RegistrationId: registration.Id,
@@ -245,33 +229,8 @@ static async Task DispatchRegistrationChangedAsync(
         Capacity: capacity,
         EnrolledCount: enrolledCount,
         RemainingSeats: remainingSeats,
-        OccurredAt: now);
+        OccurredAt: DateTimeOffset.UtcNow,
+        Version: RegistrationEventVersions.V1);
 
-    await queuePublisher.PublishAuditEventAsync(auditMessage, cancellationToken);
-
-    var signalRPayload = new CourseCapacityUpdated(
-        registration.CourseId,
-        registration.CourseCode,
-        registration.CourseName,
-        capacity,
-        enrolledCount,
-        remainingSeats,
-        eventType,
-        now);
-
-    await hubContext.Clients
-        .Group(CourseGroups.AllCourses)
-        .SendAsync("CourseCapacityUpdated", signalRPayload, cancellationToken);
-
-    var excluded = watcherRegistry.GetAllCourseConnectionIds();
-    await hubContext.Clients
-        .GroupExcept(CourseGroups.ForCourse(registration.CourseId), excluded)
-        .SendAsync("CourseCapacityUpdated", signalRPayload, cancellationToken);
-
-    logger.LogInformation(
-        "SignalR da day su kien {EventType} cho lop {CourseCode}: con lai {RemainingSeats}/{Capacity} cho",
-        eventType,
-        registration.CourseCode,
-        remainingSeats,
-        capacity);
+    await eventPublisher.PublishAsync(registrationEvent, cancellationToken);
 }
