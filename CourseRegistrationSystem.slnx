@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/Audit.Worker/Audit.Worker.csproj" />
     <Project Path="src/CourseCapacity.GrpcService/CourseCapacity.GrpcService.csproj" />
+    <Project Path="src/Notification.Service/Notification.Service.csproj" />
     <Project Path="src/Registration.Api/Registration.Api.csproj" />
     <Project Path="src/Registration.Contracts/Registration.Contracts.csproj" />
     <Project Path="src/Student.Client/Student.Client.csproj" />
