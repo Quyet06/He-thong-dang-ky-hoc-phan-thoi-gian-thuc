@@ -3,12 +3,21 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.SignalR.Client;
 
-var apiBaseUrl = args.Length > 0 && !args[0].StartsWith("--", StringComparison.Ordinal)
-    ? args[0].TrimEnd('/')
+var positionalArgs = args
+    .Where(a => !a.StartsWith("--", StringComparison.Ordinal) &&
+                !string.Equals(a, "-i", StringComparison.OrdinalIgnoreCase))
+    .ToArray();
+
+var apiBaseUrl = positionalArgs.Length > 0
+    ? positionalArgs[0].TrimEnd('/')
     : "http://localhost:5000";
 
-var studentId = args.Length > 1 && !args[1].StartsWith("--", StringComparison.Ordinal)
-    ? args[1]
+var notificationBaseUrl = positionalArgs.Length > 1
+    ? positionalArgs[1].TrimEnd('/')
+    : "http://localhost:5200";
+
+var studentId = positionalArgs.Length > 2
+    ? positionalArgs[2]
     : "SV001";
 
 var isInteractive = args.Any(a =>
@@ -20,8 +29,13 @@ using var http = new HttpClient
     BaseAddress = new Uri(apiBaseUrl)
 };
 
+using var notificationHttp = new HttpClient
+{
+    BaseAddress = new Uri(notificationBaseUrl)
+};
+
 await using var connection = new HubConnectionBuilder()
-    .WithUrl($"{apiBaseUrl}/hubs/courses")
+    .WithUrl($"{notificationBaseUrl}/hubs/courses")
     .WithAutomaticReconnect()
     .Build();
 
@@ -31,7 +45,7 @@ var cancelledUpdateReceived = new TaskCompletionSource<CourseCapacityUpdated>(Ta
 connection.On<CourseCapacityUpdated>("CourseCapacityUpdated", update =>
 {
     Console.WriteLine(
-        $"\n[SignalR {update.UpdatedAt:HH:mm:ss}] {update.EventType} | Lop [{update.CourseId}] {update.CourseCode}: " +
+        $"\n[SignalR {update.UpdatedAt:HH:mm:ss}] {update.EventType} v{update.Version} | Lop [{update.CourseId}] {update.CourseCode}: " +
         $"da dang ky {update.EnrolledCount}/{update.Capacity}, con lai {update.RemainingSeats} cho");
 
     if (update.CourseId == 1 && update.EventType == "RegistrationCreated")
@@ -66,21 +80,22 @@ connection.Closed += ex =>
 };
 
 await connection.StartAsync();
-Console.WriteLine($"Da ket noi SignalR toi {apiBaseUrl}/hubs/courses (Sinh vien: {studentId}).");
+Console.WriteLine($"Da ket noi SignalR toi {notificationBaseUrl}/hubs/courses (API: {apiBaseUrl}, Sinh vien: {studentId}).");
 
 await connection.InvokeAsync("WatchAllCourses");
 await connection.InvokeAsync("WatchCourse", 1);
 
 if (isInteractive)
 {
-    await RunInteractiveLoopAsync(http, connection, studentId);
+    await RunInteractiveLoopAsync(http, notificationHttp, connection, studentId);
     return;
 }
 
-await RunDemoFlowAsync(http, studentId, createdUpdateReceived, cancelledUpdateReceived);
+await RunDemoFlowAsync(http, notificationHttp, studentId, createdUpdateReceived, cancelledUpdateReceived);
 
 static async Task RunDemoFlowAsync(
     HttpClient http,
+    HttpClient notificationHttp,
     string studentId,
     TaskCompletionSource<CourseCapacityUpdated> createdUpdateReceived,
     TaskCompletionSource<CourseCapacityUpdated> cancelledUpdateReceived)
@@ -147,6 +162,8 @@ static async Task RunDemoFlowAsync(
 
     var latestCourse1 = await http.GetFromJsonAsync<CourseDto>("/courses/1");
     Console.WriteLine($"\nKiem tra lai qua REST /courses/1: {latestCourse1?.Code} - con lai {latestCourse1?.RemainingSeats}/{latestCourse1?.Capacity} cho.");
+
+    await PrintLatestNotificationsAsync(notificationHttp);
 
     await RunGraphqlDemoAsync(http, studentId);
 }
@@ -224,7 +241,11 @@ static async Task RunGraphqlDemoAsync(HttpClient http, string studentId)
         invalidQuery);
 }
 
-static async Task RunInteractiveLoopAsync(HttpClient http, HubConnection connection, string studentId)
+static async Task RunInteractiveLoopAsync(
+    HttpClient http,
+    HttpClient notificationHttp,
+    HubConnection connection,
+    string studentId)
 {
     await PrintCoursesAsync(http);
 
@@ -237,6 +258,7 @@ static async Task RunInteractiveLoopAsync(HttpClient http, HubConnection connect
         Console.WriteLine("  4. Xem hoc phan da dang ky cua toi");
         Console.WriteLine("  5. Theo doi rieng mot lop qua SignalR");
         Console.WriteLine("  6. Truy van linh hoat qua GraphQL (/graphql)");
+        Console.WriteLine("  7. Xem thong bao moi nhat tu Notification.Service");
         Console.WriteLine("  0. Thoat");
         Console.Write("Nhap lua chon: ");
 
@@ -304,6 +326,10 @@ static async Task RunInteractiveLoopAsync(HttpClient http, HubConnection connect
                 await RunGraphqlDemoAsync(http, studentId);
                 break;
 
+            case "7":
+                await PrintLatestNotificationsAsync(notificationHttp);
+                break;
+
             case "0":
                 return;
 
@@ -340,6 +366,17 @@ static async Task PrintStudentRegistrationsAsync(HttpClient http, string student
     foreach (var r in registrations ?? [])
     {
         Console.WriteLine($"- {r.Id} | {r.CourseCode} ({r.CourseName}) | {r.Status}");
+    }
+}
+
+static async Task PrintLatestNotificationsAsync(HttpClient notificationHttp)
+{
+    var notifications = await notificationHttp.GetFromJsonAsync<List<CourseCapacityUpdated>>("/notifications/courses");
+    Console.WriteLine("\n=== Thong bao moi nhat tu Notification.Service ===");
+    foreach (var n in notifications ?? [])
+    {
+        Console.WriteLine(
+            $"- [{n.CourseId}] {n.CourseCode} | {n.EventType} v{n.Version} | con lai {n.RemainingSeats}/{n.Capacity} cho ({n.UpdatedAt:HH:mm:ss})");
     }
 }
 
@@ -402,6 +439,7 @@ record RegistrationDto(
     int RemainingSeats);
 
 record CourseCapacityUpdated(
+    Guid EventId,
     int CourseId,
     string CourseCode,
     string CourseName,
@@ -409,6 +447,7 @@ record CourseCapacityUpdated(
     int EnrolledCount,
     int RemainingSeats,
     string EventType,
+    string Version,
     DateTimeOffset UpdatedAt);
 
 record GraphqlRequest(
